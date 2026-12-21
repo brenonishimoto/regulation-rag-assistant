@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
-class ConfidenceLevel(str, Enum):
+class ConfidenceLevel(StrEnum):
     """Discrete confidence level assigned by the generation stage."""
 
     HIGH = "high"
@@ -21,17 +21,17 @@ class Citation(BaseModel):
     document: str = Field(
         ...,
         min_length=1,
-        description="Nome exato do arquivo PDF de origem (conforme cabeçalho DOC).",
+        description="Exact source PDF filename (matching the DOC header).",
     )
     page: int = Field(
         ...,
         ge=1,
-        description="Número da página (1-indexed) onde o trecho aparece (conforme cabeçalho PAGE).",
+        description="1-indexed page number where the excerpt appears (matching the PAGE header).",
     )
     quote: str = Field(
         ...,
         min_length=1,
-        description="Trecho literal (verbatim) copiado do contexto que comprova a resposta.",
+        description="Verbatim excerpt copied from the retrieved context supporting the answer.",
     )
 
     @field_validator("document", "quote")
@@ -50,26 +50,25 @@ class RAGResponse(BaseModel):
         ...,
         min_length=1,
         description=(
-            "Resposta direta e fundamentada exclusivamente nos trechos recuperados, "
-            "ou mensagem explícita informando que a informação não foi encontrada nos documentos."
+            "Direct answer grounded exclusively in the retrieved excerpts, "
+            "or an explicit refusal stating that the information was not found in the documents."
         ),
     )
     found_in_context: bool = Field(
         ...,
         description=(
-            "True somente se o contexto fornecido contiver explicitamente a resposta; "
-            "False caso contrário."
+            "True only if the provided context explicitly contains the answer; False otherwise."
         ),
     )
     confidence: ConfidenceLevel = Field(
         ...,
-        description="Nível de confiança da resposta: high, medium ou low.",
+        description="Confidence level assigned to the answer: high, medium, or low.",
     )
     citations: list[Citation] = Field(
         default_factory=list,
         description=(
-            "Lista obrigatória de citações literais quando found_in_context=True; "
-            "obrigatoriamente vazia quando found_in_context=False."
+            "Required list of verbatim citations when found_in_context=True; "
+            "must be empty when found_in_context=False."
         ),
     )
 
@@ -108,17 +107,17 @@ class QueryRequest(BaseModel):
         ...,
         min_length=3,
         max_length=2000,
-        description="Pergunta sobre os editais, regulamentos ou contratos indexados.",
+        description="Question about the indexed RFPs, regulations, or contracts.",
     )
     doc_name: str | None = Field(
         default=None,
-        description="Filtro opcional pelo nome exato do documento PDF.",
+        description="Optional exact PDF filename filter.",
     )
     top_n: int | None = Field(
         default=None,
         ge=1,
         le=20,
-        description="Sobrescreve opcionalmente a quantidade final de chunks enviados ao LLM.",
+        description="Optional override for the final number of reranked chunks sent to the LLM.",
     )
 
     @field_validator("question")

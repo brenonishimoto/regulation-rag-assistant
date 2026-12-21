@@ -129,8 +129,8 @@ def create_app(
     app = FastAPI(
         title="Regulation RAG Assistant",
         description=(
-            "Assistente de análise de editais, regulamentos e contratos com "
-            "RAG Híbrido (Qdrant + BM25 + RRF), Cross-Encoder Reranking e Citações Estruturadas."
+            "Zero-hallucination RFP, regulation, and contract analysis assistant powered by "
+            "Hybrid RAG (Qdrant + BM25 + RRF), Cross-Encoder Reranking, and Structured Citations."
         ),
         version="0.1.0",
         lifespan=lifespan,

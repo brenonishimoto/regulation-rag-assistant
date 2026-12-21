@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-import fitz  # PyMuPDF
+import pymupdf
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ def load_pdf(pdf_path: str | Path, doc_name: str | None = None) -> list[PageDocu
     start = time.perf_counter()
     pages: list[PageDocument] = []
 
-    with fitz.open(path) as document:
+    with pymupdf.open(path) as document:
         total_pages = len(document)
         for page_index, page in enumerate(document, start=1):
             raw_text = page.get_text("text")

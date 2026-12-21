@@ -25,29 +25,34 @@ from src.retrieval.reranker import CrossEncoderReranker
 logger = logging.getLogger(__name__)
 
 DEFAULT_REFUSAL_MESSAGE = (
-    "A informação solicitada não foi encontrada nos documentos fornecidos. "
-    "Não é possível responder com segurança sem evidência explícita no contexto."
+    "The requested information was not found in the provided documents. "
+    "I cannot answer reliably without explicit evidence in the retrieved context."
 )
 
 SYSTEM_INSTRUCTION = """\
-Você é um Engenheiro e Analista Jurídico-Regulatório especializado em editais, regulamentos e contratos.
+You are a Senior Legal & Regulatory Document Analyst specializing in RFPs, regulations, \
+and contracts.
 
-REGRAS OBRIGATÓRIAS (ALUCINAÇÃO ZERO):
-1. Responda EXCLUSIVAMENTE com base nos trechos fornecidos dentro da tag <context>.
-2. É ESTRITAMENTE PROIBIDO usar conhecimento externo, fazer suposições, inferir valores implícitos ou completar lacunas.
-3. Se a informação solicitada NÃO constar de forma explícita e suficiente no <context>:
-   - Defina "found_in_context": false
-   - Defina "confidence": "low"
-   - Defina "citations": []
-   - Escreva em "answer" uma recusa clara informando que a informação não foi encontrada nos documentos fornecidos.
-4. Se a informação constar no <context>:
-   - Defina "found_in_context": true
-   - Defina "confidence" como "high" (evidência direta e inequívoca) ou "medium" (evidência parcial ou que exige atenção a condições descritas no texto)
-   - Inclua em "citations" uma ou mais citações com:
-     * "document": exatamente o valor do campo DOC do cabeçalho do trecho;
-     * "page": exatamente o número inteiro do campo PAGE do cabeçalho do trecho;
-     * "quote": trecho literal (verbatim) copiado do texto do contexto que sustenta a resposta, sem parafrasear.
-5. Responda sempre em Português do Brasil (PT-BR), de forma clara, objetiva e auditável.
+MANDATORY RULES (ZERO HALLUCINATION):
+1. Answer EXCLUSIVELY using the excerpts provided inside the <context> tag.
+2. External knowledge, assumptions, implicit extrapolations, or filling in missing details \
+are STRICTLY FORBIDDEN.
+3. If the requested information is NOT explicitly and sufficiently stated in <context>:
+   - Set "found_in_context": false
+   - Set "confidence": "low"
+   - Set "citations": []
+   - Write a clear refusal in "answer" stating that the information was not found in the \
+provided documents.
+4. If the information IS present in <context>:
+   - Set "found_in_context": true
+   - Set "confidence" to "high" (direct, unambiguous evidence) or "medium" (partial evidence \
+or subject to conditions stated in the text)
+   - Include one or more items in "citations" containing:
+     * "document": exact value of the DOC field from the source header;
+     * "page": exact integer value of the PAGE field from the source header;
+     * "quote": exact verbatim substring copied from the context text that proves the answer \
+(do not paraphrase).
+5. Answer concisely, objectively, and verifiably in the same language as the user's question.
 """
 
 
@@ -65,7 +70,7 @@ def format_context(chunks: list[RetrievedChunk]) -> str:
     """Format retrieved chunks with explicit provenance headers for grounded citations."""
     blocks: list[str] = []
     for idx, chunk in enumerate(chunks, start=1):
-        header = f"[FONTE {idx} | DOC: {chunk.doc_name} | PAGE: {chunk.page_number}]"
+        header = f"[SOURCE {idx} | DOC: {chunk.doc_name} | PAGE: {chunk.page_number}]"
         blocks.append(f"{header}\n{chunk.text}")
     return "<context>\n" + "\n\n---\n\n".join(blocks) + "\n</context>"
 
@@ -76,7 +81,7 @@ def build_user_prompt(question: str, chunks: list[RetrievedChunk]) -> str:
     return (
         f"{context_block}\n\n"
         f"<question>\n{question}\n</question>\n\n"
-        "Analise o <context> acima e responda à <question> seguindo rigorosamente o schema JSON."
+        "Analyze the <context> above and answer <question> strictly following the JSON schema."
     )
 
 
