@@ -37,8 +37,11 @@ def _make_chunk(
 
 
 def test_tokenize_for_bm25_normalizes_multilingual_accents_and_numbers() -> None:
-    tokens = tokenize_for_bm25("Regulation Art. 14.133/2021 — Cláusula 5ª: Caução 5%.")
+    tokens = tokenize_for_bm25(
+        "Quais as regras da Regulation Art. 14.133/2021 — Cláusula 5ª: Caução de 5%?"
+    )
     assert tokens == [
+        "regras",
         "regulation",
         "art",
         "14",

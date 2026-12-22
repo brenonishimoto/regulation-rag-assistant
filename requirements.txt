@@ -14,10 +14,11 @@ pydantic>=2.9.0
 pydantic-settings>=2.5.0
 python-dotenv>=1.0.1
 
-# API Server
+# API Server & Interactive CLI
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 python-multipart>=0.0.12
+rich>=13.0.0
 
 # Testing & Code Quality
 pytest>=8.3.0

@@ -24,8 +24,10 @@ class Settings(BaseSettings):
 
     # Google Gemini LLM
     gemini_api_key: str = Field(default="", description="Google Gemini API key.")
-    gemini_model: str = Field(default="gemini-2.5-flash")
+    gemini_model: str = Field(default="gemini-3.5-flash-lite")
+    gemini_fallback_model: str = Field(default="")
     llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    llm_max_output_tokens: int = Field(default=512, gt=0)
 
     # Embeddings & Reranking
     embedding_model: str = Field(default="intfloat/multilingual-e5-small")
@@ -48,7 +50,12 @@ class Settings(BaseSettings):
     rrf_k: int = Field(default=60, gt=0)
     rerank_top_k: int = Field(default=15, gt=0)
     final_top_n: int = Field(default=5, gt=0)
-    rerank_score_threshold: float = Field(default=-5.0)
+    rerank_score_threshold: float = Field(default=-4.0)
+
+    # Query Cache
+    query_cache_enabled: bool = Field(default=True)
+    query_cache_path: Path = Field(default=Path("storage/query_cache.json"))
+    query_cache_max_entries: int = Field(default=500, gt=0)
 
     # API & Logging
     log_level: str = Field(default="INFO")

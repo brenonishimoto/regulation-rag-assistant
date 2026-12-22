@@ -2,7 +2,7 @@
 
 🇺🇸 **English** | [🇧🇷 Português (BR)](README.pt-BR.md)
 
-Production-oriented assistant for analyzing **RFPs, regulations, and legal contracts in PDF** using **Hybrid RAG (Dense Vector + BM25 via Reciprocal Rank Fusion)**, **Cross-Encoder Reranking**, and **Zero-Hallucination Structured Citations** powered by **Gemini 2.5 Flash**.
+Production-oriented assistant for analyzing **RFPs, regulations, and legal contracts in PDF** using **Hybrid RAG (Dense Vector + BM25 via Reciprocal Rank Fusion)**, **Cross-Encoder Reranking**, and **Zero-Hallucination Structured Citations** powered by **Gemini 3.8 Flash**.
 
 Every factual claim must be backed by explicit provenance containing the **document filename**, **page number**, and **verbatim quote**. When the requested information is missing from the indexed documents, the system explicitly refuses to answer (`found_in_context: false`, `citations: []`).
 
@@ -31,7 +31,7 @@ flowchart LR
         RRF --> Rerank["Cross-Encoder Reranker\n(mmarco-mMiniLMv2)"]
         Rerank --> Gate{"Passes threshold?"}
         Gate -- "No" --> Refuse["Pre-LLM Explicit Refusal\n(zero generation cost)"]
-        Gate -- "Yes" --> Gemini["Gemini 2.5 Flash\n(Structured Output JSON)"]
+        Gate -- "Yes" --> Gemini["Gemini 3.8 Flash\n(Structured Output JSON)"]
         Gemini --> Verify["Citation Provenance Check\n& Pydantic Validation"]
     end
 ```
@@ -51,7 +51,7 @@ flowchart LR
                                            v
                     Cross-Encoder Reranker (Top-15 -> Top-5)
                                            v
-              Gemini 2.5 Flash (temperature=0.0, response_schema=RAGResponse)
+              Gemini 3.8 Flash (temperature=0.0, response_schema=RAGResponse)
                                            v
            Citation Verification (document, page, quote) -> Strict JSON Response
 ```
@@ -69,7 +69,7 @@ flowchart LR
 | **Lexical Search** | `rank-bm25` | Exact keyword matching for section numbers, statutes, acronyms, and clauses |
 | **Rank Fusion** | Reciprocal Rank Fusion (RRF) | Scale-invariant fusion of dense and lexical rankings |
 | **Reranker** | `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` | Pairwise `(query, passage)` neural reranking with relevance cutoff |
-| **LLM + Structured Output** | `google-genai` (`gemini-2.5-flash`) + `pydantic` | Strict JSON output (`response_schema`) enforcing mandatory citations |
+| **LLM + Structured Output** | `google-genai` (`gemini-3.8-flash`) + `pydantic` | Strict JSON output (`response_schema`) enforcing mandatory citations |
 | **API** | `fastapi` + `uvicorn` | `/health`, `/ingest`, and `/query` endpoints with per-stage latency telemetry |
 | **Quality & Testing** | `pytest`, `httpx`, `ruff` | Unit tests, mocked API integration tests, and linting |
 
@@ -100,52 +100,108 @@ regulation-rag-assistant/
 │   ├── generation/
 │   │   ├── schemas.py           # Strict Pydantic contracts (RAGResponse, Citation, DTOs)
 │   │   └── rag_chain.py         # Grounded prompt, Gemini structured output, and guardrails
-│   └── api/
-│       └── main.py              # FastAPI app (/health, /ingest, /query)
+│   ├── api/
+│   │   └── main.py              # FastAPI app (/health, /ingest, /query)
+│   └── cli.py                   # Interactive CLI chat mode (`python -m src.cli start`)
 └── tests/
     ├── test_chunker.py          # Chunker, overlap, and metadata unit tests
     ├── test_hybrid_search.py    # BM25, RRF, document filter, and reranker unit tests
     ├── test_schemas.py          # Pydantic validation and anti-hallucination guardrail tests
-    └── test_api.py              # FastAPI endpoint tests with mocked Qdrant & Gemini
+    ├── test_api.py              # FastAPI endpoint tests with mocked Qdrant & Gemini
+    └── test_cli.py              # Interactive CLI chat mode unit tests
 ```
 
 ---
 
 ## Getting Started
 
-### 1. Create a virtual environment and install dependencies
+### 1. Create and activate the virtual environment (`.venv`)
+
+First, create the isolated virtual environment in the project root:
+
+```bash
+python -m venv .venv
+```
+
+Then activate it according to your terminal:
+
+- **Windows (PowerShell):**
+  ```powershell
+  .\.venv\Scripts\Activate.ps1
+  ```
+  > If PowerShell blocks script execution, run once: `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser`
+- **Windows (Command Prompt / CMD):**
+  ```cmd
+  .venv\Scripts\activate.bat
+  ```
+- **Windows (Git Bash):**
+  ```bash
+  source .venv/Scripts/activate
+  ```
+- **Linux / macOS:**
+  ```bash
+  source .venv/bin/activate
+  ```
+
+Once active, your terminal prompt will display `(.venv)`. To deactivate it later, run `deactivate`.
+
+### 2. Install dependencies
+
+With `.venv` active, install all required packages:
+
+```bash
+pip install -r requirements.txt
+```
+
+### 3. Configure environment variables
+
+Copy `.env.example` to `.env` and add your `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey):
 
 **Windows (PowerShell):**
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+Copy-Item .env.example .env
 ```
 
-**Linux / macOS:**
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-### 2. Configure environment variables
-
-Copy `.env.example` to `.env` and set your Google AI Studio API key (`GEMINI_API_KEY`):
-
+**Linux / macOS / Git Bash:**
 ```bash
 cp .env.example .env
 ```
 
 > Never commit `.env` or API keys. `.gitignore` already excludes `.env`, `data/`, and `storage/`.
 
-### 3. Run the API server
+### 4. Choose how to run
+
+#### Option A — Interactive Chat Mode (Recommended for direct use)
+
+Place your PDFs inside `data/pdfs/` (or provide any file path inside the chat) and start interactive mode with a single command:
+
+```bash
+python -m src.cli start
+```
+
+Or open a specific PDF directly:
+
+```bash
+python -m src.cli start --doc rfp_cloud_2026.pdf
+```
+
+**How interactive chat mode works:**
+1. Displays all PDFs in `data/pdfs/` and already indexed documents (showing whether each file is indexed or not).
+2. Select a PDF by number (or `0` for all indexed documents, or `P` to enter any PDF path). Unindexed PDFs are indexed automatically.
+3. Ask questions directly at the `You >` prompt — answers, verbatim citations, and latency metrics are rendered automatically.
+4. Built-in commands inside chat: `/switch` (change PDF), `/ingest` (index new PDFs), `/docs` (list indexed files), `/help`, and `/exit`.
+
+#### Option B — REST API Server (FastAPI + Swagger UI)
+
+If you prefer programmatic HTTP access or Swagger UI, keep using the FastAPI server:
 
 ```bash
 uvicorn src.api.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 Interactive OpenAPI docs (Swagger UI) will be available at `http://localhost:8000/docs`.
+
+> **Note:** Qdrant local storage uses an exclusive file lock on `storage/qdrant`, so run either CLI Chat Mode or the Uvicorn server at a time.
 
 ---
 

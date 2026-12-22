@@ -3,6 +3,8 @@
 from src.generation.rag_chain import (
     DEFAULT_REFUSAL_MESSAGE,
     SYSTEM_INSTRUCTION,
+    LLMServiceError,
+    QueryCache,
     RAGChain,
     build_refusal_response,
     build_user_prompt,
@@ -26,7 +28,9 @@ __all__ = [
     "ConfidenceLevel",
     "HealthResponse",
     "IngestResponse",
+    "LLMServiceError",
     "LatencyMetrics",
+    "QueryCache",
     "QueryRequest",
     "QueryResponse",
     "RAGChain",

@@ -7,6 +7,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
@@ -51,11 +52,13 @@ class IngestionPipeline:
         embedder: EmbeddingModel | None = None,
         bm25_index: BM25Index | None = None,
         chunker: TextChunker | None = None,
+        query_cache: Any | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self._qdrant_client = qdrant_client
         self._embedder = embedder
         self._bm25_index = bm25_index
+        self.query_cache = query_cache
         self.chunker = chunker or TextChunker(
             chunk_size=self.settings.chunk_size,
             chunk_overlap=self.settings.chunk_overlap,
@@ -203,6 +206,11 @@ class IngestionPipeline:
 
         total_ms = extraction_ms + (time.perf_counter() - pipeline_start) * 1000
         docs = sorted({chunk.doc_name for chunk in chunks})
+
+        if self.query_cache is not None and hasattr(self.query_cache, "invalidate_documents"):
+            invalidated = self.query_cache.invalidate_documents(docs)
+            if invalidated:
+                logger.info("Invalidated %d cached query response(s) after ingestion", invalidated)
 
         logger.info(
             "Ingestion completed | docs=%d pages=%d chunks=%d extraction_ms=%.2f "

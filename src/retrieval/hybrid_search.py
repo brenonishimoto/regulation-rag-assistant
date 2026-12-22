@@ -23,6 +23,23 @@ logger = logging.getLogger(__name__)
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
+# Accent-folded Portuguese and English stopwords that distort BM25 IDF on legal/regulatory queries.
+_BM25_STOPWORDS: frozenset[str] = frozenset(
+    {
+        # Portuguese
+        "a", "ao", "aos", "as", "com", "como", "da", "das", "de", "dela", "dele",
+        "do", "dos", "e", "ela", "ele", "em", "entre", "essa", "esse", "esta",
+        "este", "foi", "ha", "isso", "isto", "mais", "mas", "na", "nas", "nessa",
+        "nesse", "nesta", "neste", "no", "nos", "o", "onde", "os", "ou", "para",
+        "pela", "pelo", "por", "possui", "quais", "qual", "quando", "que", "quem",
+        "sao", "se", "sem", "ser", "seu", "sua", "sobre", "tem", "um", "uma",
+        # English
+        "an", "and", "are", "at", "be", "by", "does", "for", "from", "has",
+        "have", "how", "in", "is", "it", "of", "on", "or", "that", "the",
+        "this", "to", "was", "what", "when", "where", "which", "who", "with",
+    }
+)
+
 
 @dataclass
 class RetrievedChunk:
@@ -42,10 +59,12 @@ class RetrievedChunk:
 
 
 def tokenize_for_bm25(text: str) -> list[str]:
-    """Accent-folding lowercase alphanumeric tokenizer suited for Portuguese legal text."""
+    """Accent-folding lowercase alphanumeric tokenizer with PT-BR/EN stopword filtering."""
     normalized = unicodedata.normalize("NFKD", text)
     ascii_text = "".join(ch for ch in normalized if not unicodedata.combining(ch))
-    return _TOKEN_RE.findall(ascii_text.lower())
+    tokens = _TOKEN_RE.findall(ascii_text.lower())
+    filtered = [tok for tok in tokens if tok not in _BM25_STOPWORDS]
+    return filtered or tokens
 
 
 class EmbeddingModel:
@@ -56,12 +75,28 @@ class EmbeddingModel:
         self._model: Any | None = None
         self._is_e5 = "e5" in model_name.lower()
 
+    @property
+    def is_loaded(self) -> bool:
+        """Return True when the underlying SentenceTransformer weights are loaded in memory."""
+        return self._model is not None
+
+    def warmup(self) -> None:
+        """Eagerly download (if needed) and load the embedding model into memory."""
+        self._load_model()
+
     def _load_model(self) -> Any:
         if self._model is None:
             from sentence_transformers import SentenceTransformer
 
             logger.info("Loading embedding model | model=%s", self.model_name)
-            self._model = SentenceTransformer(self.model_name)
+            try:
+                self._model = SentenceTransformer(self.model_name, local_files_only=True)
+            except Exception:
+                logger.info(
+                    "Embedding model not found in local cache; downloading | model=%s",
+                    self.model_name,
+                )
+                self._model = SentenceTransformer(self.model_name)
         return self._model
 
     @property

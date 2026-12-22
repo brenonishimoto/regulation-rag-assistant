@@ -32,12 +32,28 @@ class CrossEncoderReranker:
         )
         self._model = model
 
+    @property
+    def is_loaded(self) -> bool:
+        """Return True when the underlying CrossEncoder weights are loaded in memory."""
+        return self._model is not None
+
+    def warmup(self) -> None:
+        """Eagerly download (if needed) and load the Cross-Encoder model into memory."""
+        self._load_model()
+
     def _load_model(self) -> Any:
         if self._model is None:
             from sentence_transformers import CrossEncoder
 
             logger.info("Loading Cross-Encoder reranker | model=%s", self.model_name)
-            self._model = CrossEncoder(self.model_name)
+            try:
+                self._model = CrossEncoder(self.model_name, local_files_only=True)
+            except Exception:
+                logger.info(
+                    "Reranker model not found in local cache; downloading | model=%s",
+                    self.model_name,
+                )
+                self._model = CrossEncoder(self.model_name)
         return self._model
 
     def rerank(
@@ -63,7 +79,10 @@ class CrossEncoderReranker:
 
         pairs = [(query, candidate.text) for candidate in candidates]
         model = self._load_model()
-        raw_scores = model.predict(pairs)
+        try:
+            raw_scores = model.predict(pairs, show_progress_bar=False)
+        except TypeError:
+            raw_scores = model.predict(pairs)
 
         rescored = [
             replace(candidate, rerank_score=float(score))

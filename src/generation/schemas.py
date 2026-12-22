@@ -141,6 +141,7 @@ class QueryResponse(RAGResponse):
     """API response for POST /query extending RAGResponse with observability metadata."""
 
     retrieved_chunks_count: int = Field(default=0, ge=0)
+    cache_hit: bool = Field(default=False)
     latency: LatencyMetrics
 
 

@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, 
 from qdrant_client import QdrantClient
 
 from src.config import Settings, configure_logging, get_settings
-from src.generation.rag_chain import RAGChain
+from src.generation.rag_chain import QueryCache, RAGChain
 from src.generation.schemas import (
     HealthResponse,
     IngestResponse,
@@ -53,12 +53,21 @@ def build_default_services(settings: Settings | None = None) -> AppServices:
     qdrant_client = QdrantClient(path=str(resolved.qdrant_path))
     embedder = EmbeddingModel(resolved.embedding_model)
     bm25_index = BM25Index.load(resolved.bm25_index_path)
+    query_cache = (
+        QueryCache(
+            path=resolved.query_cache_path,
+            max_entries=resolved.query_cache_max_entries,
+        )
+        if resolved.query_cache_enabled
+        else None
+    )
 
     ingestion_pipeline = IngestionPipeline(
         settings=resolved,
         qdrant_client=qdrant_client,
         embedder=embedder,
         bm25_index=bm25_index,
+        query_cache=query_cache,
     )
     retriever = HybridRetriever(
         settings=resolved,
@@ -71,6 +80,7 @@ def build_default_services(settings: Settings | None = None) -> AppServices:
         retriever=retriever,
         reranker=reranker,
         settings=resolved,
+        query_cache=query_cache,
     )
 
     return AppServices(
