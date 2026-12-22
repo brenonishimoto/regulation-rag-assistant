@@ -1,5 +1,7 @@
 # Regulation RAG Assistant
 
+[![CI](https://github.com/brenonishimoto/regulation-rag-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/brenonishimoto/regulation-rag-assistant/actions/workflows/ci.yml)
+
 🇺🇸 **English** | [🇧🇷 Português (BR)](README.pt-BR.md)
 
 Production-oriented assistant for analyzing **RFPs, regulations, and legal contracts in PDF** using **Hybrid RAG (Dense Vector + BM25 via Reciprocal Rank Fusion)**, **Cross-Encoder Reranking**, and **Zero-Hallucination Structured Citations** powered by **Gemini 3.8 Flash**.

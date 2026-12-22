@@ -1,5 +1,7 @@
 # Regulation RAG Assistant
 
+[![CI](https://github.com/brenonishimoto/regulation-rag-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/brenonishimoto/regulation-rag-assistant/actions/workflows/ci.yml)
+
 [🇺🇸 English](README.md) | 🇧🇷 **Português (BR)**
 
 Assistente de análise de **editais, regulamentos e contratos em PDF** construído com **RAG Híbrido (Busca Vetorial + BM25 via RRF)**, **Reranking Neural (Cross-Encoder)** e **Citações Estruturadas com Alucinação Zero** usando **Gemini 3.8 Flash**.
