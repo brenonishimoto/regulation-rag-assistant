@@ -4,9 +4,48 @@
 
 [🇺🇸 English](README.md) | 🇧🇷 **Português (BR)**
 
-Assistente de análise de **editais, regulamentos e contratos em PDF** construído com **RAG Híbrido (Busca Vetorial + BM25 via RRF)**, **Reranking Neural (Cross-Encoder)** e **Citações Estruturadas com Alucinação Zero** usando **Gemini 3.8 Flash**.
+Assistente de IA voltado para produção para analisar **PDFs longos e densos (editais, regulamentos e contratos)** com **alucinação zero**. Toda resposta factual precisa citar o **nome do arquivo**, o **número da página** e o **trecho literal (`quote`)** que a comprova. Se a informação não constar explicitamente nos documentos, o sistema recusa responder (`found_in_context: false`, `citations: []`).
 
-Toda resposta factual exige evidência explícita contendo o **nome do arquivo**, **número da página** e o **trecho literal (`quote`)**. Quando a informação não consta nos documentos indexados, o sistema recusa explicitamente a resposta (`found_in_context: false`, `citations: []`).
+---
+
+## Por que este projeto existe?
+
+Modelos de linguagem (LLMs) comuns respondem a partir do que memorizaram no treinamento. Quando você faz perguntas sobre contratos privados, editais ou regulamentos internos que o modelo nunca viu, ele pode "chutar" cláusulas convincentes (**alucinações**).
+
+Este projeto resolve esse problema usando **RAG (*Retrieval-Augmented Generation*)** — pense nele como uma **prova com consulta obrigatória**:
+1. Primeiro, o sistema busca nos seus PDFs apenas os trechos exatos que tratam da sua pergunta.
+2. Depois, entrega **somente esses trechos** para o Google Gemini com regras rígidas: *"Responda exclusivamente com base nesses trechos, copie a frase literal e cite o arquivo e a página. Se não estiver aqui, diga claramente que não encontrou."*
+
+---
+
+## Como o sistema funciona (Passo a passo)
+
+O projeto é organizado em **três etapas bem definidas** (que espelham as pastas dentro de `src/`):
+
+### 1. Ingestão — Ler e organizar os PDFs (`src/ingestion/`)
+Antes de responder perguntas, o assistente lê e indexa seus documentos localmente:
+- **Extração página a página ([`loader.py`](src/ingestion/loader.py)):** abre cada PDF com `PyMuPDF` e extrai o texto preservando sempre a etiqueta de origem (`doc_name` e `page_number`).
+- **Fatiamento com sobreposição ([`chunker.py`](src/ingestion/chunker.py)):** como não é viável enviar 100 páginas de uma vez para o LLM, cada página é dividida em blocos (*chunks*) de até ~800 caracteres com **150 caracteres de sobreposição (*overlap*)** entre blocos vizinhos. Essa pequena repetição evita que uma cláusula ou exceção seja cortada ao meio. Cada chunk recebe um `UUIDv5` determinístico, garantindo que reindexar um PDF atualizado substitua os dados antigos sem duplicatas.
+- **Indexação dupla ([`pipeline.py`](src/ingestion/pipeline.py)):** cada trecho é salvo em **dois índices locais complementares**:
+  1. **Qdrant (Índice Vetorial):** converte texto em vetores numéricos (*embeddings* com `intfloat/multilingual-e5-small`) para buscar por **sentido e sinônimos**.
+  2. **BM25 (Índice Lexical):** salvo em JSON legível (`storage/bm25_index.json`) com normalização de acentos para buscar por **palavras exatas, artigos, números de lei e siglas**.
+
+### 2. Recuperação — Encontrar a evidência exata (`src/retrieval/`)
+Quando você envia uma pergunta, a busca acontece em duas fases (alta cobertura primeiro, alta precisão depois):
+- **Busca Híbrida + RRF ([`hybrid_search.py`](src/retrieval/hybrid_search.py)):** executa o Qdrant (semântica) e o BM25 (palavras-chave) em paralelo — ambos respeitando um filtro opcional por `doc_name`. Por que os dois? A busca vetorial entende paráfrases (*"punição por atraso"* ↔ *"multa moratória"*), enquanto o BM25 acerta identificadores exatos (*"Art. 14"*, *"Lei 14.133/2021"*). O **Reciprocal Rank Fusion (RRF)** funde os dois rankings em um Top-15, premiando trechos que apareceram bem colocados nas duas buscas.
+- **Reordenação com Cross-Encoder ([`reranker.py`](src/retrieval/reranker.py)):** um modelo neural Cross-Encoder (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`) lê cada um dos 15 candidatos *lado a lado* com a sua pergunta para atribuir uma nota fina de relevância e selecionar apenas o **Top-5**.
+  - **Trava de segurança nº 1 (Filtro Pré-LLM):** se nenhum trecho atingir o limiar `RERANK_SCORE_THRESHOLD`, o sistema encerra ali e retorna recusa explícita — custo zero de LLM e risco zero de alucinação.
+
+### 3. Geração — Resposta auditável, guardrails e cache (`src/generation/`)
+Com os 5 trechos mais relevantes selecionados, a camada de geração produz um JSON validado:
+- **Contrato Pydantic Estrito ([`schemas.py`](src/generation/schemas.py)):** obriga toda resposta a conter `answer`, `found_in_context`, `confidence` e `citations` (`document`, `page`, `quote`). Validadores bloqueiam incoerências (como `found_in_context=True` sem citações ou `found_in_context=False` com citações).
+- **Chamada ao Gemini + Auditoria Pós-LLM ([`rag_chain.py`](src/generation/rag_chain.py)):** consulta o Google Gemini (`gemini-3.5-flash-lite` por padrão, configurável via `.env`, com retentativa automática e modelo de fallback opcional em picos `429/5xx`) com `temperature=0.0` e `response_schema=RAGResponse`.
+  - **Trava de segurança nº 2 (Auditoria Pós-LLM):** antes de devolver a resposta, o código confere se cada `(document, page)` citado realmente veio dos trechos recuperados. Se o modelo copiou uma citação literal válida mas trocou o número da página, a página correta é recuperada automaticamente; se não restar nenhuma citação verificável, a resposta é rebaixada para recusa explícita.
+- **Cache Persistente de Consultas (`QueryCache`):** perguntas repetidas (normalizadas sem acentos/pontuação) são respondidas instantaneamente via `storage/query_cache.json` (`cache_hit: true`), sem custo de API, e o cache de um documento é invalidado automaticamente sempre que esse PDF é reingerido.
+
+### Duas formas de usar (`src/cli.py` e `src/api/main.py`)
+- **Modo Chat Interativo ([`src/cli.py`](src/cli.py)):** rode `python -m src.cli start`, escolha o PDF em um menu numerado (PDFs ainda não indexados são indexados na hora) e faça perguntas direto no terminal.
+- **API REST ([`src/api/main.py`](src/api/main.py)):** rode `uvicorn src.api.main:app --reload` para expor `/health`, `/ingest` e `/query` com Swagger UI e telemetria de latência por etapa (`retrieval_ms`, `rerank_ms`, `generation_ms`, `total_ms`).
 
 ---
 
@@ -16,7 +55,7 @@ Toda resposta factual exige evidência explícita contendo o **nome do arquivo**
 
 ```mermaid
 flowchart LR
-    subgraph Ingest ["1. Pipeline de Ingestão (POST /ingest)"]
+    subgraph Ingest ["1. Pipeline de Ingestão (CLI ou POST /ingest)"]
         PDF["PDFs (data/pdfs ou upload)"] --> Loader["PyMuPDF Loader\n(página a página)"]
         Loader --> Chunker["TextChunker\n(overlap + UUIDv5)"]
         Chunker --> E5Doc["multilingual-e5-small\n('passage: ')"]
@@ -24,17 +63,19 @@ flowchart LR
         Chunker --> BM25[("Índice BM25 JSON\n(storage/bm25_index.json)")]
     end
 
-    subgraph Query ["2. Pipeline de Consulta (POST /query)"]
-        Q["Pergunta + filtro opcional (doc_name)"] --> E5Q["multilingual-e5-small\n('query: ')"]
+    subgraph Query ["2. Pipeline de Consulta (CLI ou POST /query)"]
+        Q["Pergunta + filtro opcional (doc_name)"] --> Cache{"Cache de\nconsulta?"}
+        Cache -- "Sim" --> FastOut["Resposta em Cache\n(cache_hit=true)"]
+        Cache -- "Não" --> E5Q["multilingual-e5-small\n('query: ')"]
         E5Q --> Vec["Busca Vetorial\n(Qdrant Top-K)"]
-        Q --> Lex["Busca Lexical\n(BM25 Top-K)"]
+        Cache -- "Não" --> Lex["Busca Lexical\n(BM25 Top-K)"]
         Vec --> RRF["Reciprocal Rank Fusion\n(RRF)"]
         Lex --> RRF
         RRF --> Rerank["Cross-Encoder Reranker\n(mmarco-mMiniLMv2)"]
         Rerank --> Gate{"Passou no limiar?"}
         Gate -- "Não" --> Refuse["Recusa Explícita Pré-LLM\n(custo zero)"]
-        Gate -- "Sim" --> Gemini["Gemini 3.8 Flash\n(Structured Output JSON)"]
-        Gemini --> Verify["Verificação de Fontes\n& Validação Pydantic"]
+        Gate -- "Sim" --> Gemini["Google Gemini\n(Structured Output JSON)"]
+        Gemini --> Verify["Auditoria de Citações\n& Validação Pydantic"]
     end
 ```
 
@@ -53,27 +94,27 @@ flowchart LR
                                            v
                     Cross-Encoder Reranker (Top-15 -> Top-5)
                                            v
-              Gemini 3.8 Flash (temperature=0.0, response_schema=RAGResponse)
+              Google Gemini (temperature=0.0, response_schema=RAGResponse)
                                            v
-           Verificação de Citações (document, page, quote) -> Resposta JSON
+           Auditoria de Citações (document, page, quote) -> JSON Estrito + Cache
 ```
 
 ---
 
 ## Stack Técnica
 
-| Camada | Tecnologia | Papel no Sistema |
+| Camada | Tecnologia | Por que foi escolhida |
 | :--- | :--- | :--- |
-| **Linguagem** | Python 3.11+ | Código modular e tipado sem frameworks pesados |
-| **Extração de PDF** | `pymupdf` | Extração página a página preservando `doc_name` e `page_number` |
-| **Embeddings (Multilíngue)** | `intfloat/multilingual-e5-small` | Representação semântica com prefixos assimétricos (`passage:` / `query:`) |
-| **Busca Vetorial** | `qdrant-client` (local em disco) | Armazenamento vetorial com filtro exato por `doc_name` |
-| **Busca Lexical** | `rank-bm25` | Correspondência exata de artigos, siglas, números de lei e cláusulas |
-| **Fusão** | Reciprocal Rank Fusion (RRF) | Combina rankings vetorial e lexical de forma robusta a escalas diferentes |
-| **Reranker** | `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` | Reordenação neural par-a-par `(pergunta, trecho)` + limiar de corte |
-| **LLM + Schema** | `google-genai` (`gemini-3.8-flash`) + `pydantic` | Saída JSON estrita (`response_schema`) com citações obrigatórias |
-| **API** | `fastapi` + `uvicorn` | Endpoints `/health`, `/ingest` e `/query` com telemetria de latência |
-| **Qualidade** | `pytest`, `httpx`, `ruff` | Testes unitários, testes de API com mocks e linting |
+| **Linguagem** | Python 3.11+ | Código modular e tipado sem depender de frameworks pesados |
+| **Extração de PDF** | `pymupdf` | Extração rápida página a página preservando metadados de origem |
+| **Embeddings (Multilíngue)** | `intfloat/multilingual-e5-small` | Ótima precisão semântica em PT-BR/EN com prefixos `passage:` / `query:` |
+| **Busca Vetorial** | `qdrant-client` (local em disco) | Persistência local sem infraestrutura extra e filtro exato por `doc_name` |
+| **Busca Lexical** | `rank-bm25` | Correspondência exata de artigos, números de lei, siglas e cláusulas |
+| **Fusão de Rankings** | Reciprocal Rank Fusion (RRF) | Combina cosseno e BM25 sem precisar calibrar escalas incompatíveis |
+| **Reranker** | `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` | Atenção conjunta `(pergunta, trecho)` para precisão no Top-5 + corte |
+| **LLM + Schema** | `google-genai` (`gemini-3.5-flash-lite`) + `pydantic` | Saída JSON estrita (`response_schema`), baixa latência, retry e fallback |
+| **API e CLI Interativo** | `fastapi`, `uvicorn`, `rich` | Experiência dupla: chat direto no terminal + API REST para integrações |
+| **Qualidade, Testes e CI** | `pytest`, `httpx`, `ruff`, GitHub Actions | Testes unitários/API/CLI com mocks + lint automático em Python 3.11 e 3.12 |
 
 ---
 
@@ -81,15 +122,18 @@ flowchart LR
 
 ```text
 regulation-rag-assistant/
-├── .env.example                 # Template de variáveis de ambiente
-├── .gitignore                   # Ignora .env, data/, storage/ e caches
+├── .github/
+│   └── workflows/
+│       └── ci.yml               # GitHub Actions CI (Ruff + Pytest em Python 3.11 e 3.12)
+├── .env.example                 # Template de variáveis de ambiente (sem credenciais)
+├── .gitignore                   # Ignora .env, data/, storage/, venvs e caches
 ├── pyproject.toml               # Configuração de pytest e ruff
 ├── requirements.txt             # Dependências do projeto
 ├── README.md                    # Documentação principal (Inglês)
 ├── README.pt-BR.md              # Documentação em Português (PT-BR)
 ├── data/
 │   └── pdfs/                    # Coloque aqui seus PDFs locais (ignorado pelo Git)
-├── storage/                     # Índices locais Qdrant e BM25 (ignorado pelo Git)
+├── storage/                     # Qdrant local, índice BM25 e cache de consultas (ignorado)
 ├── src/
 │   ├── config.py                # Settings (pydantic-settings) e logging estruturado
 │   ├── ingestion/
@@ -101,14 +145,14 @@ regulation-rag-assistant/
 │   │   └── reranker.py          # Cross-Encoder reranker + threshold de relevância
 │   ├── generation/
 │   │   ├── schemas.py           # Contratos Pydantic (RAGResponse, Citation, DTOs)
-│   │   └── rag_chain.py         # Prompt estrito, Gemini Structured Output e guardrails
+│   │   └── rag_chain.py         # Prompt estrito, Gemini retries/fallback, auditoria e Cache
 │   ├── api/
 │   │   └── main.py              # Aplicação FastAPI (/health, /ingest, /query)
 │   └── cli.py                   # Modo chat interativo no terminal (`python -m src.cli start`)
 └── tests/
     ├── test_chunker.py          # Testes do chunker, overlap e metadados
     ├── test_hybrid_search.py    # Testes do BM25, RRF, filtro por doc e reranker
-    ├── test_schemas.py          # Testes de validação Pydantic e guardrails anti-alucinação
+    ├── test_schemas.py          # Testes de validação Pydantic, cache e anti-alucinação
     ├── test_api.py              # Testes de integração dos endpoints com mocks
     └── test_cli.py              # Testes unitários do modo chat interativo (CLI)
 ```
@@ -195,7 +239,7 @@ python -m src.cli start --doc edital_pregao_01_2026.pdf
 
 #### Opção B — Servidor REST API (FastAPI + Swagger UI)
 
-Caso prefira integrar via HTTP ou usar a interface Swagger, o modo API continua funcionando normalmente:
+Caso prefira integrar via HTTP ou usar a interface Swagger, inicie o servidor FastAPI:
 
 ```bash
 uvicorn src.api.main:app --reload --host 0.0.0.0 --port 8000
@@ -259,6 +303,7 @@ curl -X POST http://localhost:8000/query \
     }
   ],
   "retrieved_chunks_count": 5,
+  "cache_hit": false,
   "latency": {
     "retrieval_ms": 28.45,
     "rerank_ms": 142.18,
@@ -277,6 +322,7 @@ curl -X POST http://localhost:8000/query \
   "confidence": "low",
   "citations": [],
   "retrieved_chunks_count": 0,
+  "cache_hit": false,
   "latency": {
     "retrieval_ms": 24.1,
     "rerank_ms": 118.4,
@@ -288,9 +334,9 @@ curl -X POST http://localhost:8000/query \
 
 ---
 
-## Testes e Qualidade de Código
+## Testes, Lint e CI
 
-Os testes não fazem chamadas reais ao Gemini nem baixam pesos do HuggingFace (dependências externas são mockadas):
+Os testes rodam localmente em poucos segundos sem fazer chamadas reais ao Gemini nem baixar pesos do HuggingFace (dependências externas são mockadas). O workflow do GitHub Actions executa exatamente esses mesmos checks em Python 3.11 e 3.12 a cada push ou pull request.
 
 ```bash
 # Executar suíte completa de testes
@@ -319,7 +365,11 @@ ruff check src tests
 - **Cross-Encoder (`mmarco-mMiniLMv2-L12-H384-v1`)** processa o par `(pergunta, chunk)` em atenção conjunta, elevando significativamente a precisão no Top-5 (especialmente em perguntas com negações ou valores numéricos próximos).
 - **Trade-off de latência:** adiciona ~80–250 ms em CPU sobre os Top-15 candidatos do RRF, mas reduz o número de chunks enviados ao LLM (economizando tokens e reduzindo alucinação) e viabiliza o **limiar de corte pré-LLM (`RERANK_SCORE_THRESHOLD`)** para recusar consultas fora de escopo sem custo de geração.
 
-### 4. Evolução para Produção (Próximos Passos)
+### 4. Cache Persistente de Consultas com Invalidação por Documento
+- Perguntas repetidas sobre os mesmos editais e contratos são comuns em rotinas jurídicas e de compras. Armazenar consultas normalizadas em disco elimina buscas, reranking e chamadas ao LLM redundantes (`total_ms < 2ms`).
+- Como documentos podem ser revisados, reingerir um PDF invalida automaticamente o cache daquele documento (e do escopo global `ALL`), evitando respostas desatualizadas.
+
+### 5. Evolução para Produção (Próximos Passos)
 - **Containerização:** empacotar API + Qdrant em servidor dedicado via `Docker` / `docker-compose`.
 - **Avaliação Contínua (Evals):** construir um *golden dataset* de perguntas com respostas/páginas esperadas e medir `Recall@K`, `MRR`, *Faithfulness* e taxa de recusa correta (RAGAS / DeepEval) em CI.
 - **OCR para PDFs Escaneados:** adicionar fallback de OCR (ex.: Tesseract ou Document AI) quando `loader.py` detectar páginas sem camada de texto.
